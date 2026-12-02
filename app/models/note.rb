@@ -14,6 +14,7 @@ class Note < ApplicationRecord
 
   after_create :record_version_snapshot!
   after_update :record_version_snapshot!, unless: :skip_versioning
+  after_commit -> { ApiCache.invalidate! }
 
   scope :standalone, -> { where(project_id: nil) }
   scope :recent, -> { order(updated_at: :desc) }
@@ -22,6 +23,15 @@ class Note < ApplicationRecord
     return all if query.blank?
     where("title ILIKE :q OR body ILIKE :q", q: "%#{sanitize_sql_like(query.to_s.strip)}%")
   }
+
+  def self.reorder_pinned!(note_ids)
+    transaction do
+      Array(note_ids).each_with_index do |id, index|
+        where(id: id, pinned: true).update_all(pinned_position: index + 1)
+      end
+    end
+    ApiCache.invalidate!
+  end
 
   def toggle_pin!
     if pinned?

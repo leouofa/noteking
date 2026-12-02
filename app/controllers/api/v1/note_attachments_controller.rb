@@ -1,12 +1,16 @@
 module Api
   module V1
     class NoteAttachmentsController < BaseController
-      before_action :set_note
+      before_action :set_note, only: %i[create destroy]
 
       def index
-        render json: {
-          attachments: @note.files.map { |file| attachment_json(file) }
-        }
+        cache_key = "notes/#{params[:id]}/attachments/index/host=#{request.base_url}"
+        render_cached_json(cache_key) do
+          note = Note.find(params[:id])
+          {
+            attachments: note.files.map { |file| attachment_json(file) }
+          }
+        end
       end
 
       def create
