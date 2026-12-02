@@ -1,42 +1,49 @@
 module Api
   module V1
     class NotesController < BaseController
-      before_action :set_note, only: %i[show update destroy toggle_pin]
+      before_action :set_note, only: %i[update destroy toggle_pin]
 
       def index
-        scope = Note.all
+        cache_key = "notes/index/project=#{params[:project_id]}/scope=#{params[:scope]}/pinned=#{params[:pinned]}/q=#{params[:q].to_s.strip}/limit=#{params[:limit]}/offset=#{params[:offset]}"
+        render_cached_json(cache_key) do
+          scope = Note.all
 
-        if params[:project_id].present?
-          scope = scope.where(project_id: params[:project_id])
-        elsif params[:scope] == "standalone"
-          scope = scope.standalone
+          if params[:project_id].present?
+            scope = scope.where(project_id: params[:project_id])
+          elsif params[:scope] == "standalone"
+            scope = scope.standalone
+          end
+
+          if params[:pinned].present?
+            scope = params[:pinned].to_s == "true" ? scope.where(pinned: true) : scope.where(pinned: false)
+          end
+
+          if params[:q].present?
+            scope = scope.search(params[:q])
+          end
+
+          # Preserve pinned ordering if specifically requested or default recent
+          scope = if params[:pinned].to_s == "true"
+            scope.pinned
+          else
+            scope.recent
+          end
+
+          paginated_notes, meta = paginate_scope(scope)
+          {
+            notes: paginated_notes.map { |n| note_json(n, include_body: true) },
+            meta: meta
+          }
         end
-
-        if params[:pinned].present?
-          scope = params[:pinned].to_s == "true" ? scope.where(pinned: true) : scope.where(pinned: false)
-        end
-
-        if params[:q].present?
-          scope = scope.search(params[:q])
-        end
-
-        # Preserve pinned ordering if specifically requested or default recent
-        scope = if params[:pinned].to_s == "true"
-          scope.pinned
-        else
-          scope.recent
-        end
-
-        paginated_notes, meta = paginate_scope(scope)
-        render json: {
-          notes: paginated_notes.map { |n| note_json(n, include_body: true) },
-          meta: meta
-        }
       end
 
       def show
         render_md = params[:render_markdown].to_s == "true" || params[:render_markdown].to_s == "1"
-        render json: note_json(@note, include_body: true, render_markdown: render_md, include_attachments: true)
+        cache_key = "notes/show/#{params[:id]}/rm=#{render_md}/host=#{request.base_url}"
+        render_cached_json(cache_key) do
+          note = Note.find(params[:id])
+          note_json(note, include_body: true, render_markdown: render_md, include_attachments: true)
+        end
       end
 
       def create
@@ -74,13 +81,7 @@ module Api
       end
 
       def reorder_pinned
-        note_ids = params[:note_ids] || []
-
-        Note.transaction do
-          note_ids.each_with_index do |id, index|
-            Note.where(id: id, pinned: true).update_all(pinned_position: index + 1)
-          end
-        end
+        Note.reorder_pinned!(params[:note_ids])
 
         render json: { status: "ok", message: "Pinned notes reordered successfully" }
       end

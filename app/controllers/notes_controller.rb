@@ -75,13 +75,7 @@ class NotesController < ApplicationController
   end
 
   def reorder_pinned
-    note_ids = params[:note_ids] || []
-
-    Note.transaction do
-      note_ids.each_with_index do |id, index|
-        Note.where(id: id, pinned: true).update_all(pinned_position: index + 1)
-      end
-    end
+    Note.reorder_pinned!(params[:note_ids])
 
     respond_to do |format|
       format.json { render json: { status: :ok } }
